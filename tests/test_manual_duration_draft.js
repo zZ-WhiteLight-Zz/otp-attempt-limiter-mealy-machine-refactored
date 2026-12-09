@@ -1,31 +1,7 @@
-const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-const test = require("node:test");
-const vm = require("node:vm");
+import assert from "node:assert/strict";
+import test from "node:test";
 
-const appSource = fs.readFileSync(
-  path.join(__dirname, "..", "src", "web", "static", "app.js"),
-  "utf8",
-);
-
-function extractFunction(name) {
-  const declaration = `function ${name}(`;
-  const start = appSource.indexOf(declaration);
-  assert.notEqual(start, -1, `${name} is present in app.js`);
-
-  const openBrace = appSource.indexOf("{", start);
-  let depth = 0;
-  for (let index = openBrace; index < appSource.length; index += 1) {
-    if (appSource[index] === "{") depth += 1;
-    if (appSource[index] === "}") {
-      depth -= 1;
-      if (depth === 0) return appSource.slice(start, index + 1);
-    }
-  }
-
-  assert.fail(`${name} has a balanced function body`);
-}
+import { renderManualSession } from "../src/web/static/js/manual.js";
 
 function createRenderContext() {
   const elements = new Proxy({}, {
@@ -38,29 +14,25 @@ function createRenderContext() {
   });
   elements.manualInputButtons = [];
 
-  const context = {
-    elements,
-    manualState: {
-      manualSession: null,
-      manualActionInFlight: false,
-      tickDurationDraftDirty: false,
-      snapshotRevision: 0,
-    },
-    OUTPUT_MEANINGS: { SEND_SMS: "OTP issued." },
-    formatManualSeconds: (seconds) => `${seconds}s`,
-    updateActiveDiagramHighlights() {},
+  const manualState = {
+    manualSession: null,
+    manualActionInFlight: false,
+    tickDurationDraftDirty: false,
+    snapshotRevision: 0,
   };
-  vm.createContext(context);
-  vm.runInContext(
-    `${extractFunction("updateManualControls")}\n${extractFunction("renderManualSession")}`,
-    context,
-  );
-  return context;
+
+  return {
+    elements,
+    manualState,
+    render(snapshot) {
+      renderManualSession(elements, manualState, snapshot);
+    },
+  };
 }
 
 function manualSnapshot({ frozenDuration = null, latestTransition = null } = {}) {
   return {
-    current_state: frozenDuration === null ? "IDLE" : "WAIT_OTP",
+    current_state: frozenDuration === null ? "idle" : "W0_T3",
     selected_tick_duration_seconds: 60,
     frozen_tick_duration_seconds: frozenDuration,
     total_validity_seconds: frozenDuration === null ? null : 180,
@@ -77,19 +49,19 @@ function manualSnapshot({ frozenDuration = null, latestTransition = null } = {})
 }
 
 test("a successful input clears an unsaved duration draft when Python freezes 60 seconds", () => {
-  const { elements, manualState, renderManualSession } = createRenderContext();
-  renderManualSession(manualSnapshot());
+  const { elements, manualState, render } = createRenderContext();
+  render(manualSnapshot());
   elements.manualTickDuration.value = "5";
   manualState.tickDurationDraftDirty = true;
 
   const transition = {
-    previous_state: "IDLE",
+    previous_state: "idle",
     input: "REQ_OTP",
     output: "SEND_SMS",
-    next_state: "WAIT_OTP",
+    next_state: "W0_T3",
     step: 1,
   };
-  renderManualSession(manualSnapshot({
+  render(manualSnapshot({
     frozenDuration: 60,
     latestTransition: transition,
   }));
@@ -100,24 +72,24 @@ test("a successful input clears an unsaved duration draft when Python freezes 60
 });
 
 test("an unfrozen snapshot does not discard an unsaved duration draft", () => {
-  const { elements, manualState, renderManualSession } = createRenderContext();
-  renderManualSession(manualSnapshot());
+  const { elements, manualState, render } = createRenderContext();
+  render(manualSnapshot());
   elements.manualTickDuration.value = "5";
   manualState.tickDurationDraftDirty = true;
 
-  renderManualSession(manualSnapshot());
+  render(manualSnapshot());
 
   assert.equal(elements.manualTickDuration.value, "5");
   assert.equal(manualState.tickDurationDraftDirty, true);
 });
 
 test("a polling snapshot clears the draft when it detects a frozen duration", () => {
-  const { elements, manualState, renderManualSession } = createRenderContext();
-  renderManualSession(manualSnapshot());
+  const { elements, manualState, render } = createRenderContext();
+  render(manualSnapshot());
   elements.manualTickDuration.value = "5";
   manualState.tickDurationDraftDirty = true;
 
-  renderManualSession(manualSnapshot({ frozenDuration: 60 }));
+  render(manualSnapshot({ frozenDuration: 60 }));
 
   assert.equal(elements.manualTickDuration.value, "60");
   assert.equal(manualState.tickDurationDraftDirty, false);

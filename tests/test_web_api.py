@@ -178,13 +178,24 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
 
     async def test_frontend_assets_are_served_by_fastapi(self):
         page = await self.client.get("/")
-        script = await self.client.get("/static/app.js")
         stylesheet = await self.client.get("/static/styles.css")
 
         self.assertEqual(page.status_code, 200)
         self.assertIn("OTP attempt limiter", page.text)
-        self.assertEqual(script.status_code, 200)
+        self.assertIn('/static/js/main.js', page.text)
         self.assertEqual(stylesheet.status_code, 200)
+
+        for module_name in (
+            "main.js",
+            "api.js",
+            "diagram.js",
+            "transition-table.js",
+            "real-life.js",
+            "manual.js",
+        ):
+            with self.subTest(module=module_name):
+                asset = await self.client.get(f"/static/js/{module_name}")
+                self.assertEqual(asset.status_code, 200)
 
     async def test_exact_expiration_is_processed_before_api_verification(self):
         now = [0.0]
