@@ -8,9 +8,9 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from src.application.manual_session import ManualSession, ManualSessionConflict
-from src.application.session_manager import (
+from src.application.real_life_session import (
+    RealLifeSession,
     SessionConflict,
-    SessionManager,
 )
 from src.machine.alphabets import InputSymbol, OutputSymbol
 from src.machine.mealy_machine import MachineResult
@@ -36,16 +36,16 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 def create_app(
-    manager_factory: Callable[[], SessionManager] = SessionManager,
+    real_life_session_factory: Callable[[], RealLifeSession] = RealLifeSession,
     manual_session_factory: Callable[[], ManualSession] = ManualSession,
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
-        manager = manager_factory()
+        real_life_session = real_life_session_factory()
         manual_session: ManualSession | None = None
         try:
             manual_session = manual_session_factory()
-            application.state.session_manager = manager
+            application.state.real_life_session = real_life_session
             application.state.manual_session = manual_session
             yield
         finally:
@@ -53,7 +53,7 @@ def create_app(
                 if manual_session is not None:
                     await manual_session.shutdown()
             finally:
-                await manager.shutdown()
+                await real_life_session.shutdown()
 
     application = FastAPI(
         title="OTP Attempt Limiter — Local Demonstrator",
@@ -85,8 +85,8 @@ def create_app(
         response_model=ActionResponse,
     )
     async def request_otp(request: Request) -> ActionResponse:
-        manager = _manager(request)
-        status, result = await _run_action(manager.request_otp)
+        session = _real_life_session(request)
+        status, result = await _run_action(session.request_otp)
         message = (
             "A simulated OTP was issued."
             if result.output == OutputSymbol.SEND_SMS
@@ -96,8 +96,8 @@ def create_app(
 
     @application.post("/api/user/resend", response_model=ActionResponse)
     async def resend(request: Request) -> ActionResponse:
-        manager = _manager(request)
-        status, result = await _run_action(manager.resend)
+        session = _real_life_session(request)
+        status, result = await _run_action(session.resend)
         message = (
             "A replacement simulated OTP was issued."
             if result.output == OutputSymbol.SEND_SMS
@@ -110,9 +110,9 @@ def create_app(
         body: VerifyRequest,
         request: Request,
     ) -> ActionResponse:
-        manager = _manager(request)
+        session = _real_life_session(request)
         try:
-            status, result = await manager.verify(body.code)
+            status, result = await session.verify(body.code)
         except SessionConflict as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
 
@@ -137,9 +137,9 @@ def create_app(
         response_model=UserStatusResponse,
     )
     async def user_status(request: Request) -> UserStatusResponse:
-        manager = _manager(request)
+        session = _real_life_session(request)
         try:
-            status = await manager.user_status()
+            status = await session.user_status()
         except SessionConflict as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
         return UserStatusResponse(**status)
@@ -149,9 +149,9 @@ def create_app(
         response_model=MonitorResponse,
     )
     async def developer_monitor(request: Request) -> MonitorResponse:
-        manager = _manager(request)
+        session = _real_life_session(request)
         try:
-            monitor = await manager.developer_monitor()
+            monitor = await session.developer_monitor()
         except SessionConflict as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
         return MonitorResponse(**monitor)
@@ -161,9 +161,9 @@ def create_app(
         response_model=MonitorResponse,
     )
     async def developer_reset(request: Request) -> MonitorResponse:
-        manager = _manager(request)
+        session = _real_life_session(request)
         try:
-            monitor = await manager.reset()
+            monitor = await session.reset()
         except SessionConflict as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
         return MonitorResponse(**monitor)
@@ -298,8 +298,8 @@ async def _manual_timer_control(
     return ManualSessionSnapshotResponse(**snapshot)
 
 
-def _manager(request: Request) -> SessionManager:
-    return request.app.state.session_manager
+def _real_life_session(request: Request) -> RealLifeSession:
+    return request.app.state.real_life_session
 
 
 def _manual_session(request: Request) -> ManualSession:

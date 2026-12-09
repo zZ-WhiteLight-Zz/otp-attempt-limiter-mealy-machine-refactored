@@ -1,18 +1,15 @@
 import asyncio
 import math
-import time
-from collections.abc import Awaitable, Callable
 from typing import Literal
 
 from src.machine.alphabets import InputSymbol, OutputSymbol
 from src.machine.mealy_machine import MachineResult, MealyMachine
+from src.services.tick_scheduler import Clock, Sleep, TickScheduler
 
 
 TimingStatus = Literal["not-issued", "known"]
 TimerStatus = Literal["not-issued", "not-started", "running", "paused", "stopped"]
 TransitionRecord = dict[str, str | int]
-Clock = Callable[[], float]
-Sleep = Callable[[float], Awaitable[None]]
 MAX_TICK_DURATION_SECONDS = 3600
 TICKS_PER_OTP = 3
 
@@ -22,7 +19,7 @@ class ManualSessionConflict(ValueError):
 
 
 class ManualSession:
-    """Own an independent Mealy-machine session and its optional timer task."""
+    """Coordinate Manual Input Mode directly around an independent MealyMachine."""
 
     def __init__(
         self,
@@ -32,25 +29,17 @@ class ManualSession:
     ) -> None:
         self._lock = asyncio.Lock()
         self._machine = MealyMachine()
-        self._clock = clock or time.monotonic
-        self._sleep = sleep or asyncio.sleep
+        self._scheduler = TickScheduler(clock=clock, sleep=sleep)
         self._selected_tick_duration_seconds = 60
         self._frozen_tick_duration_seconds: int | None = None
         self._elapsed_base_seconds = 0.0
-        self._remaining_seconds: int | None = None
-        self._timer_active = False
+        self._elapsed_anchor_at: float | None = None
         self._timing_status: TimingStatus = "not-issued"
         self._timer_status: TimerStatus = "not-issued"
         self._active_tick_count = 0
         self._step_count = 0
         self._latest_transition: TransitionRecord | None = None
         self._transition_history: list[TransitionRecord] = []
-        self._elapsed_anchor_at: float | None = None
-        self._next_tick_deadline: float | None = None
-        self._remaining_to_next_tick: float | None = None
-        self._timer_generation = 0
-        self._timer_task: asyncio.Task[None] | None = None
-        self._timer_tasks: set[asyncio.Task[None]] = set()
         self._manual_tick_sequence = 0
         self._pending_manual_ticks: dict[int, tuple[float, float]] = {}
         self._coalesced_manual_ticks: dict[
@@ -104,7 +93,7 @@ class ManualSession:
             self._discard_manual_tick(ticket)
 
     async def start_timer(self) -> dict[str, object]:
-        """Start the initialized validity timer without changing the machine."""
+        """Start automatic TICK scheduling without changing the machine."""
         async with self._lock:
             if self._timer_status == "running":
                 return self._snapshot_locked()
@@ -114,13 +103,9 @@ class ManualSession:
                 raise ManualSessionConflict("The ManualSession is shutting down.")
 
             duration = self._require_frozen_duration()
-            now = self._clock()
             self._timer_status = "running"
-            self._timer_active = True
-            self._elapsed_anchor_at = now
-            self._remaining_to_next_tick = float(duration)
-            self._next_tick_deadline = now + duration
-            self._schedule_timer_locked()
+            self._elapsed_anchor_at = self._scheduler.now()
+            self._scheduler.start(float(duration), self._on_timer_due)
             return self._snapshot_locked()
 
     async def pause_timer(self) -> dict[str, object]:
@@ -131,16 +116,10 @@ class ManualSession:
             if self._timer_status != "running":
                 raise ManualSessionConflict("The timer is not running.")
 
-            now = self._clock()
-            deadline = self._next_tick_deadline
-            if deadline is None:
-                raise RuntimeError("The running timer has no scheduled deadline.")
-            self._remaining_to_next_tick = max(0.0, deadline - now)
+            now = self._scheduler.now()
             self._commit_running_elapsed(now)
+            self._scheduler.pause()
             self._timer_status = "paused"
-            self._timer_active = False
-            self._next_tick_deadline = None
-            self._cancel_timer_task_locked()
             return self._snapshot_locked()
 
     async def resume_timer(self) -> dict[str, object]:
@@ -153,36 +132,25 @@ class ManualSession:
             if self._closed:
                 raise ManualSessionConflict("The ManualSession is shutting down.")
 
-            remaining = self._remaining_to_next_tick
-            if remaining is None:
-                raise RuntimeError("The paused timer has no remaining delay.")
-            now = self._clock()
             self._timer_status = "running"
-            self._timer_active = True
-            self._elapsed_anchor_at = now
-            self._next_tick_deadline = now + remaining
-            self._schedule_timer_locked()
+            self._elapsed_anchor_at = self._scheduler.now()
+            self._scheduler.resume(self._on_timer_due)
             return self._snapshot_locked()
 
     async def reset(self) -> dict[str, object]:
-        """Reset the manual simulation and await cancellation of its timer."""
+        """Reset only this manual session while preserving selected duration."""
         async with self._lock:
-            self._cancel_timer_task_locked()
-            cancelled_tasks = list(self._timer_tasks)
+            cancelled_tasks = self._scheduler.cancel()
             self._machine = MealyMachine()
             self._frozen_tick_duration_seconds = None
             self._elapsed_base_seconds = 0.0
-            self._remaining_seconds = None
-            self._timer_active = False
+            self._elapsed_anchor_at = None
             self._timing_status = "not-issued"
             self._timer_status = "not-issued"
             self._active_tick_count = 0
             self._step_count = 0
             self._latest_transition = None
             self._transition_history.clear()
-            self._elapsed_anchor_at = None
-            self._next_tick_deadline = None
-            self._remaining_to_next_tick = None
             snapshot = self._snapshot_locked()
 
         if cancelled_tasks:
@@ -194,17 +162,12 @@ class ManualSession:
         async with self._lock:
             self._closed = True
             if self._timer_status == "running":
-                self._commit_running_elapsed(self._clock())
+                self._commit_running_elapsed(self._scheduler.now())
             if self._timer_status not in {"not-issued", "stopped"}:
                 self._timer_status = "stopped"
-            self._timer_active = False
-            self._next_tick_deadline = None
-            self._remaining_to_next_tick = None
-            self._cancel_timer_task_locked()
-            tasks = list(self._timer_tasks)
-
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+            self._elapsed_anchor_at = None
+            self._scheduler.cancel()
+        await self._scheduler.shutdown()
 
     async def snapshot(self) -> dict[str, object]:
         """Return a JSON-friendly snapshot of machine, timing, and history."""
@@ -213,7 +176,9 @@ class ManualSession:
 
     def _configure_tick_duration_locked(self, duration_seconds: int) -> None:
         if self._frozen_tick_duration_seconds is not None:
-            raise ManualSessionConflict("The TICK duration is frozen until reset.")
+            raise ManualSessionConflict(
+                "The TICK duration is frozen until reset."
+            )
         self._selected_tick_duration_seconds = duration_seconds
 
     def _register_manual_tick(self, input_symbol: InputSymbol) -> int | None:
@@ -222,12 +187,12 @@ class ManualSession:
             or self._timer_status != "running"
         ):
             return None
-        deadline = self._next_tick_deadline
+        deadline = self._scheduler.next_deadline
         if deadline is None:
             return None
         self._manual_tick_sequence += 1
         ticket = self._manual_tick_sequence
-        self._pending_manual_ticks[ticket] = (self._clock(), deadline)
+        self._pending_manual_ticks[ticket] = (self._scheduler.now(), deadline)
         return ticket
 
     def _take_coalesced_tick(
@@ -250,16 +215,13 @@ class ManualSession:
             and self._timer_status == "running"
         )
         if reschedule_timer:
-            self._cancel_timer_task_locked()
+            self._scheduler.cancel()
 
         result = self._process_locked(input_symbol)
         if reschedule_timer and self._timer_status == "running":
             duration = self._require_frozen_duration()
-            now = self._clock()
-            self._elapsed_anchor_at = now
-            self._next_tick_deadline = now + duration
-            self._remaining_to_next_tick = float(duration)
-            self._schedule_timer_locked()
+            self._elapsed_anchor_at = self._scheduler.now()
+            self._scheduler.start(float(duration), self._on_timer_due)
         return result
 
     def _process_locked(
@@ -297,16 +259,11 @@ class ManualSession:
         return result
 
     def _initialize_timer_locked(self) -> None:
-        frozen_duration = self._require_frozen_duration()
-        self._cancel_timer_task_locked()
+        self._scheduler.cancel()
         self._timing_status = "known"
         self._timer_status = "not-started"
-        self._timer_active = False
         self._elapsed_base_seconds = 0.0
         self._elapsed_anchor_at = None
-        self._remaining_seconds = frozen_duration * TICKS_PER_OTP
-        self._remaining_to_next_tick = None
-        self._next_tick_deadline = None
         self._active_tick_count = 0
 
     def _advance_timer_locked(self, *, automatic_tick: bool) -> None:
@@ -315,7 +272,7 @@ class ManualSession:
         if self._timer_status not in {"not-started", "running", "paused"}:
             return
 
-        now = self._clock()
+        now = self._scheduler.now()
         if self._timer_status == "running":
             self._commit_running_elapsed(now)
 
@@ -327,9 +284,7 @@ class ManualSession:
         )
         if not automatic_tick:
             if self._timer_status == "running":
-                next_tick_boundary = (
-                    self._active_tick_count * frozen_duration
-                )
+                next_tick_boundary = self._active_tick_count * frozen_duration
                 self._elapsed_base_seconds = min(
                     float(total_validity),
                     max(self._elapsed_base_seconds, next_tick_boundary),
@@ -340,8 +295,6 @@ class ManualSession:
                     self._elapsed_base_seconds + frozen_duration,
                 )
 
-        elapsed = min(total_validity, math.floor(self._elapsed_base_seconds))
-        self._remaining_seconds = max(0, total_validity - elapsed)
         if self._active_tick_count == TICKS_PER_OTP:
             self._stop_timer_locked()
 
@@ -353,102 +306,55 @@ class ManualSession:
 
     def _stop_timer_locked(self) -> None:
         if self._timer_status == "running":
-            self._commit_running_elapsed(self._clock())
+            self._commit_running_elapsed(self._scheduler.now())
         if self._timer_status != "not-issued":
             self._timer_status = "stopped"
-        self._timer_active = False
         self._elapsed_anchor_at = None
-        self._next_tick_deadline = None
-        self._remaining_to_next_tick = None
-        self._cancel_timer_task_locked()
+        self._scheduler.cancel()
 
-    def _schedule_timer_locked(self) -> None:
-        if self._closed:
-            raise ValueError("The ManualSession is shutting down.")
-        self._timer_generation += 1
-        task = asyncio.create_task(self._run_timer(self._timer_generation))
-        self._timer_task = task
-        self._timer_tasks.add(task)
-        task.add_done_callback(self._timer_tasks.discard)
+    async def _on_timer_due(self, generation: int) -> bool:
+        async with self._lock:
+            if (
+                not self._scheduler.is_current(generation)
+                or self._timer_status != "running"
+            ):
+                return False
+            deadline = self._scheduler.next_deadline
+            if deadline is None:
+                return False
+            now = self._scheduler.now()
+            if now < deadline:
+                return True
 
-    def _cancel_timer_task_locked(self) -> asyncio.Task[None] | None:
-        self._timer_generation += 1
-        task = self._timer_task
-        self._timer_task = None
-        if (
-            task is not None
-            and task is not asyncio.current_task()
-            and not task.done()
-        ):
-            task.cancel()
-            return task
-        return None
-
-    async def _run_timer(self, generation: int) -> None:
-        try:
-            while True:
-                async with self._lock:
-                    if (
-                        generation != self._timer_generation
-                        or self._timer_status != "running"
-                    ):
-                        return
-                    deadline = self._next_tick_deadline
-                    if deadline is None:
-                        return
-                    delay = max(0.0, deadline - self._clock())
-
-                await self._sleep(delay)
-
-                async with self._lock:
-                    if (
-                        generation != self._timer_generation
-                        or self._timer_status != "running"
-                    ):
-                        return
-                    deadline = self._next_tick_deadline
-                    if deadline is None:
-                        return
-                    now = self._clock()
-                    if now < deadline:
-                        continue
-
-                    duration = self._require_frozen_duration()
-                    while (
-                        self._timer_status == "running"
-                        and generation == self._timer_generation
-                        and deadline <= now
-                    ):
-                        coalesced_ticket = (
-                            self._claim_due_manual_tick_locked(
-                                deadline,
-                                duration,
-                            )
-                        )
-                        result = self._process_locked(
-                            InputSymbol.TICK,
-                            automatic_tick=True,
-                        )
-                        if self._timer_status == "running":
-                            deadline = (
-                                coalesced_ticket[1] + duration
-                                if coalesced_ticket is not None
-                                else deadline + duration
-                            )
-                            self._next_tick_deadline = deadline
-                            self._remaining_to_next_tick = max(
-                                0.0,
-                                deadline - now,
-                            )
-                        if coalesced_ticket is not None:
-                            self._coalesced_manual_ticks[
-                                coalesced_ticket[0]
-                            ] = (result, self._snapshot_locked())
-                        if self._timer_status != "running":
-                            return
-        finally:
-            if self._timer_task is asyncio.current_task():
-                self._timer_task = None
+            duration = self._require_frozen_duration()
+            while (
+                self._timer_status == "running"
+                and self._scheduler.is_current(generation)
+                and deadline <= now
+            ):
+                coalesced_ticket = self._claim_due_manual_tick_locked(
+                    deadline,
+                    duration,
+                )
+                result = self._process_locked(
+                    InputSymbol.TICK,
+                    automatic_tick=True,
+                )
+                if self._timer_status == "running":
+                    deadline = (
+                        coalesced_ticket[1] + duration
+                        if coalesced_ticket is not None
+                        else deadline + duration
+                    )
+                    self._scheduler.set_next_deadline(deadline)
+                if coalesced_ticket is not None:
+                    self._coalesced_manual_ticks[coalesced_ticket[0]] = (
+                        result,
+                        self._snapshot_locked(),
+                    )
+                if self._timer_status != "running":
+                    return False
+            return True
 
     def _claim_due_manual_tick_locked(
         self,
@@ -487,7 +393,13 @@ class ManualSession:
             if total_validity is not None
             else None
         )
-        next_tick_seconds = self._time_until_next_tick_locked()
+        next_tick_raw = self._scheduler.time_until_next()
+        next_tick_seconds = (
+            math.ceil(next_tick_raw)
+            if next_tick_raw is not None
+            and self._timer_status in {"running", "paused"}
+            else None
+        )
         return {
             "current_state": self._machine.current_state.value,
             "selected_tick_duration_seconds": (
@@ -519,20 +431,12 @@ class ManualSession:
             self._timer_status == "running"
             and self._elapsed_anchor_at is not None
         ):
-            elapsed += max(0.0, self._clock() - self._elapsed_anchor_at)
+            elapsed += max(0.0, self._scheduler.now() - self._elapsed_anchor_at)
         frozen_duration = self._frozen_tick_duration_seconds
         if frozen_duration is None or self._timing_status != "known":
             return 0
         total_validity = frozen_duration * TICKS_PER_OTP
         return min(total_validity, math.floor(elapsed))
-
-    def _time_until_next_tick_locked(self) -> int | None:
-        if self._timer_status == "running" and self._next_tick_deadline is not None:
-            remaining = max(0.0, self._next_tick_deadline - self._clock())
-            return math.ceil(remaining)
-        if self._timer_status == "paused" and self._remaining_to_next_tick is not None:
-            return math.ceil(self._remaining_to_next_tick)
-        return None
 
     def _require_frozen_duration(self) -> int:
         frozen_duration = self._frozen_tick_duration_seconds

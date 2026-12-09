@@ -7,7 +7,7 @@ from src.application.manual_session import (
     MAX_TICK_DURATION_SECONDS,
     ManualSession,
 )
-from src.application.session_manager import SessionManager
+from src.application.real_life_session import RealLifeSession
 from src.machine.alphabets import InputSymbol, OutputSymbol
 from src.machine.outputs import OUTPUTS
 from src.machine.states import State
@@ -53,8 +53,8 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         async def never_wake(_delay: float) -> None:
             await asyncio.Future()
 
-        manager = SessionManager(clock=lambda: now[0], sleep=never_wake)
-        app = create_app(manager_factory=lambda: manager)
+        session = RealLifeSession(clock=lambda: now[0], sleep=never_wake)
+        app = create_app(real_life_session_factory=lambda: session)
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()
         client = AsyncClient(
@@ -203,8 +203,8 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         async def never_wake(_delay: float) -> None:
             await asyncio.Future()
 
-        manager = SessionManager(clock=lambda: now[0], sleep=never_wake)
-        app = create_app(manager_factory=lambda: manager)
+        session = RealLifeSession(clock=lambda: now[0], sleep=never_wake)
+        app = create_app(real_life_session_factory=lambda: session)
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()
         client = AsyncClient(
@@ -462,8 +462,8 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         async def never_wake(_delay: float) -> None:
             await asyncio.Future()
 
-        manager = SessionManager(clock=lambda: now[0], sleep=never_wake)
-        app = create_app(manager_factory=lambda: manager)
+        session = RealLifeSession(clock=lambda: now[0], sleep=never_wake)
+        app = create_app(real_life_session_factory=lambda: session)
         lifespan = app.router.lifespan_context(app)
         await lifespan.__aenter__()
         client = AsyncClient(
