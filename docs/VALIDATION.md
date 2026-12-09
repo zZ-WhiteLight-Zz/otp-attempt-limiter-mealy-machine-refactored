@@ -2,9 +2,9 @@
 
 **Python version:** Python 3.13  
 **Node.js version:** Node 22  
-**Observed baseline:** **129 Python tests passed** + **3 JavaScript tests passed**.
+**Latest verified result:** **131 Python tests passed** + **3 JavaScript tests passed** (**134 total**).
 
-> **Scope note:** The 37 core tests validate the unchanged formal Mealy machine and CLI. The remaining automated tests cover the local backend services, ManualSession timer and concurrency rules, FastAPI routes, OTP privacy, and frontend draft-protection logic. These are implementation-level behavioral tests, not a formal model-checker proof or production security certification.
+> **Scope note:** The 37 core tests validate the unchanged formal Mealy machine and CLI. The remaining automated tests cover the shared `TickScheduler`, `OtpService`, `RealLifeSession`, `ManualSession`, FastAPI routes (including `/api/simulator/model`), OTP privacy, and frontend draft-protection logic. These are implementation-level behavioral tests, not a formal model-checker proof or production security certification.
 
 ---
 
@@ -13,10 +13,10 @@
 From the repository root:
 
 ```powershell
-# Full Python suite
+# Full Python suite (131 tests)
 .\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py" -v
 
-# JavaScript regression tests
+# JavaScript regression tests (3 tests)
 node --test tests/test_manual_duration_draft.js
 ```
 
@@ -31,12 +31,12 @@ node --test tests/test_manual_duration_draft.js
 | `tests/test_mealy_machine.py` | 4 | Formal Core | Initial state, single input, consecutive transitions, invalid symbol rejection. |
 | `tests/test_cli.py` | 3 | Formal Core | CLI sequential inputs, invalid input handling, lowercase normalization. |
 | `tests/test_scenarios.py` | 11 | Formal Core | Validation scenarios A–K comparing full state and output traces. |
-| `tests/test_integration.py` | 3 | Experimental | Coordinator no-event behavior, forwarding, and attempt-history preservation. |
+| `tests/test_tick_scheduler.py` | 4 | Shared Service | Monotonic deadlines, rescheduling, pause/resume delay preservation, generation cancellation, shutdown. |
 | `tests/test_backend_services.py` | 24 | Real-Life Backend | OTP generation/comparison/replacement, elapsed-time freezing, overdue-tick catch-up, stale timer suppression, reset, concurrency. |
-| `tests/test_manual_session.py` | 41 | Manual Backend | Duration config/freezing, direct symbol processing, Start/Pause/Resume, manual/auto TICK race coalescing, overdue catch-up, independent resets. |
-| `tests/test_web_api.py` | 24 | FastAPI Web Layer | OTP privacy, one-time verification, elapsed-time API fields, manual endpoints, session isolation, lifespan shutdown, static asset serving. |
-| `tests/test_manual_duration_draft.js` | 3 | Frontend JS | Unsaved manual duration draft preservation and clearing on freeze. |
-| **Total** | **132** | **37 core + 92 backend/API + 3 JS** | |
+| `tests/test_manual_session.py` | 41 | Manual Backend | Duration config (`1`–`3600`) and freezing, direct symbol processing, Start/Pause/Resume, manual/auto TICK race coalescing, overdue catch-up, independent resets. |
+| `tests/test_web_api.py` | 25 | FastAPI Web Layer | `/api/simulator/model` completeness, live-only `/api/developer/monitor`, OTP privacy, one-time verification, manual endpoints, session isolation, lifespan shutdown, ES module asset serving. |
+| `tests/test_manual_duration_draft.js` | 3 | Frontend JS | Unsaved manual duration draft preservation and clearing on freeze (direct ESM import from `js/manual.js`). |
+| **Total** | **134** | **37 core + 94 backend/API + 3 JS** | |
 
 ---
 
@@ -62,8 +62,8 @@ These eleven scenarios exercise representative paths through the formal transiti
 
 ## 4. Structural Invariants Verified
 
-- 15 defined states, 5 input symbols, 6 output symbols.
-- 75 transition entries (`δ`) and 75 output entries (`λ`), every `(state, input)` pair total and deterministic.
+- `src/machine/` and `src/simulator/` have zero behavioral or structural modifications relative to the baseline formal implementation.
+- 15 defined states, 5 input symbols, 6 output symbols, 75 transition entries (`δ`), and 75 output entries (`λ`).
 - `RESEND` and post-expiration `REQ_OTP` restore `T3` while preserving failed-attempt level `W`.
 - `VERIFIED` and `LOCKED` self-loop with `NA` on every input.
 - User API endpoints never expose the generated OTP; Real-Life and Manual sessions never mutate each other.

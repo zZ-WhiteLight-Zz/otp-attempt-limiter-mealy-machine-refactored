@@ -1,9 +1,9 @@
 # OTP Attempt Limiter — Mealy Machine Demonstrator
 
-A local, educational demonstrator built around the **Group 5 OTP attempt-limiting Mealy machine**. The formal mathematical machine is unchanged from the Part 1 academic implementation; this repository wraps it in a CLI simulator and a local FastAPI + vanilla JavaScript web application with two modes:
+A local, educational demonstrator built around the **Group 5 OTP attempt-limiting Mealy machine**. The formal mathematical machine in `src/machine/` is unchanged from the Part 1 academic implementation; this repository wraps it in a standalone CLI simulator and a local FastAPI + native-ES-module web application with two modes:
 
 1. **Real-Life Mode** — Simulates an OTP sign-in flow (request, verify, resend, expiration, lockout) paired with a live developer diagnostics monitor.
-2. **Manual Input Mode** — Lets a learner or presenter feed the five formal input symbols directly into an independent Mealy machine, configure `TICK` duration, and optionally Start/Pause/Resume automatic ticks.
+2. **Manual Input Mode** — Lets a learner or presenter feed the five formal input symbols directly into an independent Mealy machine, configure `TICK` duration (`1`–`3600` seconds), and optionally Start/Pause/Resume automatic ticks.
 
 > **Local demonstration notice:** This application is a local educational prototype, **not** a production e-wallet authentication service. It does not send real SMS messages, connect to a database, authenticate real accounts, or claim NIST compliance.
 
@@ -70,7 +70,7 @@ Open `http://127.0.0.1:8000` (interactive OpenAPI docs at `http://127.0.0.1:8000
 ### Run automated tests
 
 ```powershell
-# Python suite (129 tests)
+# Python suite (131 tests)
 python -m unittest discover -s tests -p "test_*.py" -v
 
 # JavaScript regression tests (3 tests)
@@ -81,6 +81,12 @@ node --test tests/test_manual_duration_draft.js
 
 ## 3. Local Web API
 
+### Formal model endpoint
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/simulator/model` | One-time read-only export of the 15 states, 5 inputs, 6 outputs, and 75 transitions/outputs from `src/machine/`. |
+
 ### Real-Life Mode endpoints
 
 | Endpoint | Purpose |
@@ -89,7 +95,7 @@ node --test tests/test_manual_duration_draft.js
 | `POST /api/user/resend` | Request a replacement OTP while active (preserves failed-attempt level). |
 | `POST /api/user/verify` | Submit `{"code": "123456"}` for backend OTP comparison (`OTP_OK` vs `OTP_BAD`). |
 | `GET /api/user/status` | Read user-visible state and timer fields (never returns the OTP). |
-| `GET /api/developer/monitor` | Read diagnostics, `LOCAL DEMO ONLY` OTP, event log, and output actions. |
+| `GET /api/developer/monitor` | Read live diagnostics, `LOCAL DEMO ONLY` OTP, event log, and output actions. |
 | `POST /api/developer/reset` | Replace the in-memory Real-Life session (out-of-band; not a machine input). |
 
 ### Manual Input Mode endpoints
@@ -97,7 +103,7 @@ node --test tests/test_manual_duration_draft.js
 | Endpoint | Purpose |
 |---|---|
 | `GET /api/manual/status` | Read the independent ManualSession snapshot and transition history. |
-| `POST /api/manual/configure` | Set `{"tick_duration_seconds": 30}` before the first processed input. |
+| `POST /api/manual/configure` | Set `{"tick_duration_seconds": 30}` (`1`–`3600`) before the first processed input. |
 | `POST /api/manual/input` | Process one formal input (`{"input": "TICK"}`) through the manual Mealy machine. |
 | `POST /api/manual/reset` | Reset only the ManualSession to `idle` while preserving selected duration. |
 | `POST /api/manual/timer/start` | Start automatic `TICK` scheduling after `SEND_SMS` initializes validity. |
@@ -106,7 +112,45 @@ node --test tests/test_manual_duration_draft.js
 
 ---
 
-## 4. Output Meanings
+## 4. Repository Structure
+
+```text
+├── main.py                                # CLI entry point
+├── src/
+│   ├── machine/                           # Unchanged formal 6-tuple core
+│   │   ├── states.py
+│   │   ├── alphabets.py
+│   │   ├── transitions.py
+│   │   ├── outputs.py
+│   │   └── mealy_machine.py
+│   ├── simulator/
+│   │   └── cli.py                         # Standalone terminal simulator
+│   ├── services/
+│   │   ├── otp_service.py                 # 6-digit OTP generator & constant-time comparator
+│   │   └── tick_scheduler.py              # Shared monotonic deadline/pause/cancel scheduler
+│   ├── application/
+│   │   ├── real_life_session.py           # Real-Life OTP flow around MealyMachine
+│   │   └── manual_session.py              # Manual Input Mode flow around MealyMachine
+│   └── web/
+│       ├── app.py                         # FastAPI routes & lifespan
+│       ├── schemas.py                     # Pydantic request/response models
+│       └── static/
+│           ├── index.html
+│           ├── styles.css
+│           └── js/                        # Native ES modules (zero build step)
+│               ├── main.js
+│               ├── api.js
+│               ├── real-life.js
+│               ├── manual.js
+│               ├── diagram.js
+│               └── transition-table.js
+├── docs/                                  # Formal spec, diagrams, architecture, validation (+ archive/)
+└── tests/                                 # 131 Python tests + 3 JS tests
+```
+
+---
+
+## 5. Output Meanings
 
 | Output | Meaning in the formal model |
 |---|---|
@@ -118,10 +162,3 @@ node --test tests/test_manual_duration_draft.js
 | `NA` | No additional action. |
 
 `LOCK_WARN` and `LOCK_ACC` are composite single-symbol outputs. The `SEND_SMS` label is retained from the approved formal alphabet and is not an endorsement of SMS/PSTN for production financial systems.
-
----
-
-## 5. Documentation Map
-
-- **Active docs (`docs/`):** `FORMAL_SPECIFICATION.md`, `STATE_DIAGRAM.md`, `PRESENTATION_STATE_DIAGRAM.md`, `ARCHITECTURE.md`, `VALIDATION.md`, `DECISIONS.md`
-- **Historical archive (`docs/archive/`):** `REDESIGN_SPEC.md`, `MANUAL_SESSION_ARCHITECTURE.md`, `PROJECT_LOG.md`, `EXPERIMENTAL_METHODOLOGY_NOTES.md`
