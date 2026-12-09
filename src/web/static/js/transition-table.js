@@ -31,7 +31,7 @@ export function createTransitionTable({ onSelectMapping }) {
   }
 
   function render() {
-    if (!model) return;
+    if (!Array.isArray(model?.mappings)) return;
     const filterState = stateFilter.value;
     const search = mappingSearch.value.trim().toLowerCase();
     const latest = session?.last_result || session?.latest_transition || null;
@@ -92,6 +92,13 @@ export function createTransitionTable({ onSelectMapping }) {
   }
 
   function setModel(nextModel) {
+    if (
+      !nextModel ||
+      !Array.isArray(nextModel.states) ||
+      !Array.isArray(nextModel.mappings)
+    ) {
+      return;
+    }
     model = nextModel;
     populateStateFilter(nextModel.states);
     render();

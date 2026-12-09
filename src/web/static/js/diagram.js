@@ -110,6 +110,7 @@ export function createDiagramController({ onSelectState, onSelectMapping }) {
   }
 
   function render(states, mappings) {
+    if (!Array.isArray(states) || !Array.isArray(mappings)) return;
     const signature = JSON.stringify([states, mappings]);
     if (signature === view.signature) return;
     view.signature = signature;

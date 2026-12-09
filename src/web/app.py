@@ -63,6 +63,14 @@ def create_app(
         ),
         lifespan=lifespan,
     )
+
+    @application.middleware("http")
+    async def disable_static_caching(request: Request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/" or request.url.path.startswith("/static/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
     application.mount(
         "/static",
         StaticFiles(directory=STATIC_DIR),

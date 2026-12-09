@@ -181,9 +181,11 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         stylesheet = await self.client.get("/static/styles.css")
 
         self.assertEqual(page.status_code, 200)
+        self.assertEqual(page.headers.get("cache-control"), "no-store")
         self.assertIn("OTP attempt limiter", page.text)
         self.assertIn('/static/js/main.js', page.text)
         self.assertEqual(stylesheet.status_code, 200)
+        self.assertEqual(stylesheet.headers.get("cache-control"), "no-store")
 
         for module_name in (
             "main.js",
@@ -196,6 +198,10 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
             with self.subTest(module=module_name):
                 asset = await self.client.get(f"/static/js/{module_name}")
                 self.assertEqual(asset.status_code, 200)
+                self.assertEqual(
+                    asset.headers.get("cache-control"),
+                    "no-store",
+                )
 
     async def test_exact_expiration_is_processed_before_api_verification(self):
         now = [0.0]

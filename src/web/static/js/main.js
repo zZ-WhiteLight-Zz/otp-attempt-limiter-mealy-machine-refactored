@@ -18,6 +18,8 @@ const nav = {
 };
 
 let activeSimulatorMode = "real-life";
+let modelLoaded = false;
+let modelLoading = false;
 
 function isManualViewActive() {
   return !nav.simulatorView.hidden && activeSimulatorMode === "manual";
@@ -49,6 +51,9 @@ const diagram = createDiagramController({
 
 const realLifeMode = createRealLifeMode({
   onMonitorUpdated(monitor) {
+    if (!modelLoaded && !modelLoading) {
+      void loadSimulatorModel();
+    }
     transitionTable.setSession(monitor);
     updateActiveDiagramHighlights();
   },
@@ -103,8 +108,18 @@ function showSimulatorMode(mode) {
 }
 
 async function loadSimulatorModel() {
+  if (modelLoading) return;
+  modelLoading = true;
   try {
     const model = await requestJson(API.model);
+    if (
+      !model ||
+      !Array.isArray(model.states) ||
+      !Array.isArray(model.mappings)
+    ) {
+      throw new Error("The backend returned an invalid formal machine model.");
+    }
+    modelLoaded = true;
     diagram.render(model.states, model.mappings);
     transitionTable.setModel(model);
     updateActiveDiagramHighlights();
@@ -112,6 +127,8 @@ async function loadSimulatorModel() {
     realLifeMode.setMonitorError(
       error.message || "Unable to load the formal machine model.",
     );
+  } finally {
+    modelLoading = false;
   }
 }
 
