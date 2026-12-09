@@ -13,8 +13,12 @@ TimerStatus = Literal["not-issued", "not-started", "running", "paused", "stopped
 TransitionRecord = dict[str, str | int]
 Clock = Callable[[], float]
 Sleep = Callable[[float], Awaitable[None]]
-MAX_SAFE_INTEGER = 2**53 - 1
+MAX_TICK_DURATION_SECONDS = 3600
 TICKS_PER_OTP = 3
+
+
+class ManualSessionConflict(ValueError):
+    """Raised when a manual session operation conflicts with current state."""
 
 
 class ManualSession:
@@ -105,9 +109,9 @@ class ManualSession:
             if self._timer_status == "running":
                 return self._snapshot_locked()
             if self._timer_status != "not-started":
-                raise ValueError("The timer is not ready to start.")
+                raise ManualSessionConflict("The timer is not ready to start.")
             if self._closed:
-                raise ValueError("The ManualSession is shutting down.")
+                raise ManualSessionConflict("The ManualSession is shutting down.")
 
             duration = self._require_frozen_duration()
             now = self._clock()
@@ -125,7 +129,7 @@ class ManualSession:
             if self._timer_status == "paused":
                 return self._snapshot_locked()
             if self._timer_status != "running":
-                raise ValueError("The timer is not running.")
+                raise ManualSessionConflict("The timer is not running.")
 
             now = self._clock()
             deadline = self._next_tick_deadline
@@ -145,9 +149,9 @@ class ManualSession:
             if self._timer_status == "running":
                 return self._snapshot_locked()
             if self._timer_status != "paused":
-                raise ValueError("The timer is not paused.")
+                raise ManualSessionConflict("The timer is not paused.")
             if self._closed:
-                raise ValueError("The ManualSession is shutting down.")
+                raise ManualSessionConflict("The ManualSession is shutting down.")
 
             remaining = self._remaining_to_next_tick
             if remaining is None:
@@ -209,7 +213,7 @@ class ManualSession:
 
     def _configure_tick_duration_locked(self, duration_seconds: int) -> None:
         if self._frozen_tick_duration_seconds is not None:
-            raise ValueError("The TICK duration is frozen until reset.")
+            raise ManualSessionConflict("The TICK duration is frozen until reset.")
         self._selected_tick_duration_seconds = duration_seconds
 
     def _register_manual_tick(self, input_symbol: InputSymbol) -> int | None:
@@ -541,9 +545,9 @@ class ManualSession:
         if (
             type(duration_seconds) is not int
             or duration_seconds <= 0
-            or duration_seconds * TICKS_PER_OTP > MAX_SAFE_INTEGER
+            or duration_seconds > MAX_TICK_DURATION_SECONDS
         ):
             raise ValueError(
-                "TICK duration must be a positive whole number whose "
-                "three-TICK validity fits in JavaScript's safe integer range."
+                "TICK duration must be a positive whole number between "
+                f"1 and {MAX_TICK_DURATION_SECONDS} seconds."
             )

@@ -1,4 +1,7 @@
+const MAX_TICK_DURATION_SECONDS = 3600;
+
 const API = {
+  model: "/api/simulator/model",
   requestOtp: "/api/user/request-otp",
   resend: "/api/user/resend",
   verify: "/api/user/verify",
@@ -27,6 +30,7 @@ const state = {
   actionInFlight: false,
   polling: false,
   activeSimulatorMode: "real-life",
+  model: null,
   userStatus: null,
   monitor: null,
   sessionId: null,
@@ -395,8 +399,15 @@ async function applyManualConfiguration(event) {
   event.preventDefault();
   if (manualState.manualActionInFlight) return;
   const duration = Number(elements.manualTickDuration.value);
-  if (!Number.isSafeInteger(duration) || duration <= 0) {
-    setManualNotice("Enter a positive whole-number TICK duration.", "error");
+  if (
+    !Number.isSafeInteger(duration)
+    || duration <= 0
+    || duration > MAX_TICK_DURATION_SECONDS
+  ) {
+    setManualNotice(
+      `Enter a whole-number TICK duration between 1 and ${MAX_TICK_DURATION_SECONDS} seconds.`,
+      "error",
+    );
     elements.manualTickDuration.focus();
     return;
   }
@@ -640,17 +651,28 @@ function renderMonitor(monitor) {
   renderEventLog(monitor.event_log || []);
   renderOutputActions(monitor.output_actions || []);
 
-  const signature = JSON.stringify([monitor.states, monitor.mappings]);
-  if (signature !== state.diagramSignature) {
-    state.diagramSignature = signature;
-    renderDiagram(monitor.states, monitor.mappings);
-  }
   updateActiveDiagramHighlights();
   if (!state.selectedMapping) {
     elements.selectedTransition.textContent =
       "Select a transition to inspect its source, input, output, and destination.";
   }
   renderMappingRows();
+}
+
+async function loadSimulatorModel() {
+  try {
+    const model = await requestJson(API.model);
+    state.model = model;
+    const signature = JSON.stringify([model.states, model.mappings]);
+    if (signature !== state.diagramSignature) {
+      state.diagramSignature = signature;
+      renderDiagram(model.states, model.mappings);
+    }
+    updateActiveDiagramHighlights();
+    renderMappingRows();
+  } catch (error) {
+    setMonitorError(error.message || "Unable to load the formal machine model.");
+  }
 }
 
 function renderLastResult(result) {
@@ -949,12 +971,13 @@ function populateStateFilter(states) {
 }
 
 function renderMappingRows() {
+  const model = state.model;
+  if (!model) return;
   const monitor = state.monitor;
-  if (!monitor) return;
   const filterState = elements.stateFilter.value;
   const search = elements.mappingSearch.value.trim().toLowerCase();
-  const latest = monitor.last_result;
-  const rows = monitor.mappings.filter((mapping) => {
+  const latest = monitor?.last_result || null;
+  const rows = model.mappings.filter((mapping) => {
     const matchesState = !filterState || mapping.state === filterState;
     const searchable = [
       mapping.state,
@@ -966,14 +989,14 @@ function renderMappingRows() {
   });
 
   elements.mappingRows.replaceChildren();
-  elements.mappingCount.textContent = `${rows.length} / ${monitor.mappings.length} mappings`;
+  elements.mappingCount.textContent = `${rows.length} / ${model.mappings.length} mappings`;
   for (const mapping of rows) {
     const row = document.createElement("tr");
     const button = document.createElement("button");
     button.type = "button";
     button.className = "mapping-row-button";
     button.dataset.mappingKey = mappingKey(mapping);
-    if (mapping.state === monitor.current_state) button.classList.add("current-state");
+    if (monitor && mapping.state === monitor.current_state) button.classList.add("current-state");
     if (isSameMapping(mapping, state.selectedMapping)) button.classList.add("selected");
     if (latest && isSameMapping(mapping, latest)) button.classList.add("selected");
 
@@ -1303,4 +1326,5 @@ window.setInterval(() => {
 window.setInterval(() => {
   void refreshSession();
 }, 1000);
+void loadSimulatorModel();
 void refreshSession();

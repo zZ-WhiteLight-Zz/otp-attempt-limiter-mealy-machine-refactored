@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, StrictInt
 
-from src.application.manual_session import MAX_SAFE_INTEGER, TICKS_PER_OTP
+from src.application.manual_session import MAX_TICK_DURATION_SECONDS
 from src.machine.alphabets import InputSymbol
 
 
@@ -17,8 +17,23 @@ class ManualInputRequest(BaseModel):
 class ManualDurationRequest(BaseModel):
     tick_duration_seconds: StrictInt = Field(
         gt=0,
-        le=MAX_SAFE_INTEGER // TICKS_PER_OTP,
+        le=MAX_TICK_DURATION_SECONDS,
     )
+
+
+class MachineMappingResponse(BaseModel):
+    state: str
+    input: str
+    output: str
+    next_state: str
+
+
+class SimulatorModelResponse(BaseModel):
+    initial_state: str
+    states: list[str]
+    inputs: list[str]
+    outputs: list[str]
+    mappings: list[MachineMappingResponse]
 
 
 class MachineResultResponse(BaseModel):
@@ -54,8 +69,6 @@ class MonitorResponse(UserStatusResponse):
     last_result: MachineResultResponse | None
     output_actions: list[dict[str, str]]
     event_log: list[dict[str, object]]
-    states: list[str]
-    mappings: list[dict[str, str]]
 
 
 class ManualTransitionResponse(BaseModel):

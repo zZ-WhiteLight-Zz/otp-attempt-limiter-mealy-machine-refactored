@@ -7,22 +7,27 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from src.application.manual_session import ManualSession
+from src.application.manual_session import ManualSession, ManualSessionConflict
 from src.application.session_manager import (
     SessionConflict,
     SessionManager,
 )
-from src.machine.alphabets import OutputSymbol
+from src.machine.alphabets import InputSymbol, OutputSymbol
 from src.machine.mealy_machine import MachineResult
+from src.machine.outputs import OUTPUTS
+from src.machine.states import State
+from src.machine.transitions import TRANSITIONS
 from src.web.schemas import (
     ActionResponse,
+    MachineMappingResponse,
+    MachineResultResponse,
     ManualDurationRequest,
     ManualInputRequest,
     ManualInputResponse,
     ManualSessionSnapshotResponse,
     ManualTransitionResponse,
-    MachineResultResponse,
     MonitorResponse,
+    SimulatorModelResponse,
     UserStatusResponse,
     VerifyRequest,
 )
@@ -67,6 +72,13 @@ def create_app(
     @application.get("/", include_in_schema=False)
     async def index() -> FileResponse:
         return FileResponse(STATIC_DIR / "index.html")
+
+    @application.get(
+        "/api/simulator/model",
+        response_model=SimulatorModelResponse,
+    )
+    async def simulator_model() -> SimulatorModelResponse:
+        return _build_simulator_model()
 
     @application.post(
         "/api/user/request-otp",
@@ -180,16 +192,10 @@ def create_app(
             ).configure_tick_duration_with_snapshot(
                 body.tick_duration_seconds
             )
+        except ManualSessionConflict as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
         except ValueError as error:
-            status_code = (
-                409
-                if str(error) == "The TICK duration is frozen until reset."
-                else 422
-            )
-            raise HTTPException(
-                status_code=status_code,
-                detail=str(error),
-            ) from error
+            raise HTTPException(status_code=422, detail=str(error)) from error
         return ManualSessionSnapshotResponse(**snapshot)
 
     @application.post(
@@ -261,6 +267,25 @@ def create_app(
         )
 
     return application
+
+
+def _build_simulator_model() -> SimulatorModelResponse:
+    return SimulatorModelResponse(
+        initial_state=State.IDLE.value,
+        states=[state.value for state in State],
+        inputs=[symbol.value for symbol in InputSymbol],
+        outputs=[symbol.value for symbol in OutputSymbol],
+        mappings=[
+            MachineMappingResponse(
+                state=state.value,
+                input=symbol.value,
+                output=OUTPUTS[state][symbol].value,
+                next_state=TRANSITIONS[state][symbol].value,
+            )
+            for state in State
+            for symbol in InputSymbol
+        ],
+    )
 
 
 async def _manual_timer_control(

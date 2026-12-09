@@ -3,9 +3,12 @@ import asyncio
 
 from httpx import ASGITransport, AsyncClient
 
-from src.application.manual_session import MAX_SAFE_INTEGER, ManualSession
+from src.application.manual_session import (
+    MAX_TICK_DURATION_SECONDS,
+    ManualSession,
+)
 from src.application.session_manager import SessionManager
-from src.machine.alphabets import InputSymbol
+from src.machine.alphabets import InputSymbol, OutputSymbol
 from src.machine.outputs import OUTPUTS
 from src.machine.states import State
 from src.machine.transitions import TRANSITIONS
@@ -119,15 +122,16 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(replay.status_code, 409)
 
-    async def test_monitor_contains_all_machine_definitions(self):
-        response = await self.client.get("/api/developer/monitor")
-        monitor = response.json()
+    async def test_simulator_model_endpoint_contains_all_machine_definitions(self):
+        response = await self.client.get("/api/simulator/model")
+        model = response.json()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(monitor["states"], [state.value for state in State])
-        self.assertEqual(len(monitor["mappings"]), 75)
-        self.assertEqual(monitor["failed_attempt_level"], "W0 · 0 failed")
-        self.assertTrue(monitor["session_id"])
+        self.assertEqual(model["initial_state"], State.IDLE.value)
+        self.assertEqual(model["states"], [state.value for state in State])
+        self.assertEqual(model["inputs"], [symbol.value for symbol in InputSymbol])
+        self.assertEqual(model["outputs"], [symbol.value for symbol in OutputSymbol])
+        self.assertEqual(len(model["mappings"]), 75)
         expected = {
             (
                 state.value,
@@ -145,9 +149,19 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
                 item["output"],
                 item["next_state"],
             )
-            for item in monitor["mappings"]
+            for item in model["mappings"]
         }
         self.assertEqual(actual, expected)
+
+    async def test_monitor_focuses_on_live_session_without_static_mappings(self):
+        response = await self.client.get("/api/developer/monitor")
+        monitor = response.json()
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(monitor["failed_attempt_level"], "W0 · 0 failed")
+        self.assertTrue(monitor["session_id"])
+        self.assertNotIn("states", monitor)
+        self.assertNotIn("mappings", monitor)
 
     async def test_reset_creates_a_fresh_machine_without_formal_reset_input(self):
         await self.client.post("/api/user/request-otp")
@@ -320,7 +334,7 @@ class TestWebApi(unittest.IsolatedAsyncioTestCase):
             -1,
             1.5,
             "30",
-            MAX_SAFE_INTEGER // 3 + 1,
+            MAX_TICK_DURATION_SECONDS + 1,
         )
         for duration in invalid_durations:
             with self.subTest(duration=duration):

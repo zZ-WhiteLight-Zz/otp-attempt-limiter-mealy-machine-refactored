@@ -8,9 +8,7 @@ from src.adapters.demo_output_adapter import DemoOutputAdapter
 from src.integration.coordinator import IntegrationCoordinator
 from src.machine.alphabets import InputSymbol
 from src.machine.mealy_machine import MachineResult, MealyMachine
-from src.machine.outputs import OUTPUTS
 from src.machine.states import State
-from src.machine.transitions import TRANSITIONS
 from src.services.otp_service import OtpService
 from src.services.timer_service import TimerService
 
@@ -129,17 +127,6 @@ class DemoSession:
             ),
             "output_actions": list(self.output_actions),
             "event_log": list(self.event_log),
-            "states": [state.value for state in State],
-            "mappings": [
-                {
-                    "state": state.value,
-                    "input": symbol.value,
-                    "output": OUTPUTS[state][symbol].value,
-                    "next_state": TRANSITIONS[state][symbol].value,
-                }
-                for state in State
-                for symbol in InputSymbol
-            ],
         }
 
     @staticmethod

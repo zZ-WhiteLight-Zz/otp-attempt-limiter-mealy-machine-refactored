@@ -2,7 +2,10 @@ import asyncio
 import math
 import unittest
 
-from src.application.manual_session import MAX_SAFE_INTEGER, ManualSession
+from src.application.manual_session import (
+    MAX_TICK_DURATION_SECONDS,
+    ManualSession,
+)
 from src.machine.alphabets import InputSymbol, OutputSymbol
 from src.machine.mealy_machine import MachineResult, MealyMachine
 from src.machine.states import State
@@ -73,7 +76,7 @@ class TestManualSession(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snapshot["transition_history"], [])
 
     async def test_valid_positive_integer_duration_is_configurable(self) -> None:
-        for duration in (1, 30, 60, MAX_SAFE_INTEGER // 3):
+        for duration in (1, 30, 60, MAX_TICK_DURATION_SECONDS):
             with self.subTest(duration=duration):
                 session = ManualSession()
                 await session.configure_tick_duration(duration)
@@ -95,7 +98,7 @@ class TestManualSession(unittest.IsolatedAsyncioTestCase):
             "30",
             math.nan,
             math.inf,
-            MAX_SAFE_INTEGER // 3 + 1,
+            MAX_TICK_DURATION_SECONDS + 1,
         )
         for duration in invalid_durations:
             with self.subTest(duration=duration):
