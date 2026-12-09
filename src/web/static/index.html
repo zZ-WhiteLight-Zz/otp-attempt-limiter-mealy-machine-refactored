@@ -1,0 +1,605 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101a30">
+    <title>OTP Control Room — Authentication Demonstrator</title>
+    <link rel="stylesheet" href="/static/styles.css">
+    <script src="/static/app.js" defer></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="OTP Control Room home">
+        <span class="brand-mark" aria-hidden="true">O</span>
+        <span>
+          <strong>OTP CONTROL ROOM</strong>
+          <small>Mealy machine demonstrator</small>
+        </span>
+      </a>
+      <div class="topbar-status">
+        <span class="local-chip"><span></span> LOCAL SIMULATION</span>
+        <span id="connectionPill" class="connection-pill" role="status">
+          <span class="connection-dot"></span>
+          Connecting…
+        </span>
+      </div>
+    </header>
+
+    <main class="page-shell">
+      <div class="page-intro">
+        <div>
+          <p class="eyebrow">AUTHENTICATION SYSTEMS LAB</p>
+          <h1>OTP attempt limiter</h1>
+          <p class="intro-copy">
+            Explore how a finite-state machine coordinates OTP verification,
+            expiration, and account lockout.
+          </p>
+        </div>
+        <div class="scope-note">
+          <span class="scope-icon" aria-hidden="true">i</span>
+          <span>Local demonstration only. No real SMS or accounts.</span>
+        </div>
+      </div>
+
+      <nav class="main-navigation" aria-label="Main navigation">
+        <button
+          id="simulatorNavButton"
+          class="navigation-button is-active"
+          type="button"
+          aria-current="page"
+        >
+          Simulator
+        </button>
+        <button
+          id="transitionTableNavButton"
+          class="navigation-button"
+          type="button"
+        >
+          Transition Table
+        </button>
+      </nav>
+
+      <section id="simulatorView" class="application-view">
+        <div class="mode-selector" role="tablist" aria-label="Simulator mode">
+          <button
+            id="realLifeModeButton"
+            class="mode-button is-active"
+            type="button"
+            role="tab"
+            aria-selected="true"
+            aria-controls="realLifeMode"
+          >
+            Real-Life Mode
+          </button>
+          <button
+            id="manualModeButton"
+            class="mode-button"
+            type="button"
+            role="tab"
+            aria-selected="false"
+            aria-controls="manualMode"
+          >
+            Manual Input Mode
+          </button>
+        </div>
+
+        <div
+          id="realLifeMode"
+          class="mode-view workspace"
+          role="tabpanel"
+          aria-labelledby="realLifeModeButton"
+        >
+        <section class="user-panel panel" aria-labelledby="userPanelTitle">
+          <div class="panel-heading">
+            <div>
+              <p class="eyebrow">01 / USER VIEW</p>
+              <h2 id="userPanelTitle">Sign in with an OTP</h2>
+            </div>
+            <span class="panel-icon user-icon" aria-hidden="true">↗</span>
+          </div>
+
+          <p class="panel-description">
+            Request a demonstration code, then submit it for backend
+            verification. The code is not shown in this panel.
+          </p>
+
+          <div class="user-status-card">
+            <div>
+              <span class="micro-label">AUTHENTICATION STATE</span>
+              <strong id="userState" class="state-name">idle</strong>
+            </div>
+            <span id="authStatus" class="status-badge status-neutral">
+              Not authenticated
+            </span>
+          </div>
+
+          <div id="userNotice" class="notice notice-info" role="status" aria-live="polite">
+            Request an OTP to begin the demonstration.
+          </div>
+
+          <div id="userTimerCard" class="user-timer-card" hidden>
+            <div class="timer-heading">
+              <div>
+                <span class="micro-label">CODE VALIDITY</span>
+                <strong id="userPhase" class="phase-value">T3</strong>
+              </div>
+              <span id="userTicks" class="tick-counter">0 / 3 TICKS</span>
+            </div>
+            <div id="userCountdown" class="countdown" aria-label="Time remaining">
+              03:00
+            </div>
+            <div class="timer-track" aria-hidden="true">
+              <span id="timerProgress"></span>
+            </div>
+            <p class="timer-footnote">The backend timer is authoritative.</p>
+          </div>
+
+          <button id="requestOtpBtn" class="button button-primary button-wide" type="button">
+            <span aria-hidden="true">＋</span>
+            Request OTP
+          </button>
+
+          <form id="otpForm" class="otp-form" hidden>
+            <label for="otpInput">Enter your six-digit code</label>
+            <input
+              id="otpInput"
+              name="otp"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              placeholder="000000"
+              aria-describedby="otpHelp"
+            >
+            <p id="otpHelp" class="field-help">
+              Enter the demonstration code issued by the backend.
+            </p>
+            <div class="button-row">
+              <button id="verifyBtn" class="button button-primary" type="submit">
+                Verify OTP
+              </button>
+              <button id="resendBtn" class="button button-secondary" type="button">
+                Resend OTP
+              </button>
+            </div>
+          </form>
+
+          <button
+            id="replacementBtn"
+            class="button button-secondary button-wide"
+            type="button"
+            hidden
+          >
+            Request replacement OTP
+          </button>
+
+          <div class="user-footnote">
+            <span class="shield-icon" aria-hidden="true">◇</span>
+            Your code is checked by the backend. The browser never decides
+            whether it is correct.
+          </div>
+        </section>
+
+        <section
+          id="machineDiagnostics"
+          class="monitor-panel panel"
+          aria-labelledby="monitorPanelTitle"
+        >
+          <div class="monitor-heading">
+            <div class="panel-heading">
+              <div>
+                <p class="eyebrow">02 / DEVELOPER VIEW</p>
+                <h2 id="monitorPanelTitle">Backend monitor</h2>
+              </div>
+              <span class="monitor-live"><span></span> LIVE SESSION</span>
+            </div>
+            <button id="resetBtn" class="button button-reset" type="button">
+              <span aria-hidden="true">↻</span>
+              Reset Simulation
+            </button>
+          </div>
+
+          <div class="demo-code-card">
+            <div class="code-card-heading">
+              <div>
+                <span class="demo-label"><span></span> LOCAL DEMO MODE — DEMO ONLY</span>
+                <p>Current generated OTP</p>
+              </div>
+              <span class="code-lock" aria-hidden="true">⌑</span>
+            </div>
+            <div id="monitorOtp" class="demo-code" aria-label="Developer-only OTP">
+              — — — — — —
+            </div>
+            <p id="monitorOtpStatus" class="code-caption">
+              No active code
+            </p>
+          </div>
+
+          <div class="monitor-grid">
+            <article class="monitor-stat state-stat">
+              <span class="micro-label">CURRENT FORMAL STATE</span>
+              <strong id="machineState">idle</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">FAILED-ATTEMPT LEVEL</span>
+              <strong id="attemptLevel">W0 · 0 failed</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TIMER PHASE</span>
+              <strong id="monitorPhase">IDLE</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TICK COUNT</span>
+              <strong id="monitorTicks">0 / 3</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TIME TO EXPIRATION</span>
+              <strong id="monitorRemaining">—</strong>
+            </article>
+            <article class="monitor-stat">
+              <span class="micro-label">TIME TO NEXT TICK</span>
+              <strong id="monitorNextTick">—</strong>
+            </article>
+            <article class="monitor-stat auth-stat">
+              <span class="micro-label">AUTHENTICATION</span>
+              <strong id="monitorAuth">Not authenticated</strong>
+            </article>
+          </div>
+
+          <section class="transition-card" aria-labelledby="transitionTitle">
+            <div class="section-title-row">
+              <div>
+                <p class="eyebrow">LATEST MACHINE RESULT</p>
+                <h3 id="transitionTitle">Transition trace</h3>
+              </div>
+              <span id="lastOutputPill" class="output-pill">—</span>
+            </div>
+            <div class="transition-flow">
+              <div>
+                <span class="micro-label">PREVIOUS</span>
+                <strong id="previousState">—</strong>
+              </div>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <div>
+                <span class="micro-label">INPUT / OUTPUT</span>
+                <strong><span id="lastInput">—</span><i>/</i><span id="lastOutput">—</span></strong>
+              </div>
+              <span class="flow-arrow" aria-hidden="true">→</span>
+              <div>
+                <span class="micro-label">NEXT</span>
+                <strong id="nextState">—</strong>
+              </div>
+            </div>
+            <p id="outputMeaning" class="output-meaning">
+              No machine event has been processed yet.
+            </p>
+          </section>
+
+          <section id="diagramSection" class="diagram-section" aria-labelledby="diagramTitle">
+            <div class="section-title-row diagram-title-row">
+              <div>
+                <p class="eyebrow">FORMAL MODEL / Q × Σ</p>
+                <h3 id="diagramTitle">Interactive state diagram</h3>
+                <p class="section-subtitle">
+                  All 15 states. Select an edge or mapping to inspect its result.
+                </p>
+              </div>
+              <div class="diagram-controls" aria-label="Diagram controls">
+                <button id="zoomOutBtn" type="button" aria-label="Zoom out">−</button>
+                <button id="zoomResetBtn" type="button" aria-label="Reset diagram zoom">Fit</button>
+                <button id="zoomInBtn" type="button" aria-label="Zoom in">＋</button>
+              </div>
+            </div>
+            <div id="diagramScroller" class="diagram-scroller">
+              <svg
+                id="stateDiagram"
+                class="state-diagram"
+                viewBox="0 0 1320 600"
+                role="img"
+                aria-labelledby="diagramSvgTitle diagramSvgDescription"
+              >
+                <title id="diagramSvgTitle">OTP Mealy machine state diagram</title>
+                <desc id="diagramSvgDescription">
+                  Generated from the backend's formal states and transition/output tables.
+                </desc>
+                <defs>
+                  <marker
+                    id="arrowhead"
+                    markerWidth="8"
+                    markerHeight="8"
+                    refX="7"
+                    refY="4"
+                    orient="auto"
+                  >
+                    <path d="M0,0 L8,4 L0,8 Z" class="arrowhead"></path>
+                  </marker>
+                </defs>
+                <g id="diagramLayer"></g>
+              </svg>
+            </div>
+            <div id="selectedTransition" class="selected-transition" aria-live="polite">
+              Select a transition to inspect its source, input, output, and destination.
+            </div>
+            <div class="diagram-legend">
+              <span><i class="legend-dot legend-current"></i> Current state</span>
+              <span><i class="legend-line legend-latest"></i> Most recent transition</span>
+              <span><i class="legend-line"></i> Other machine mappings</span>
+            </div>
+          </section>
+
+          <div class="monitor-bottom-grid">
+            <section class="log-section" aria-labelledby="eventLogTitle">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">SESSION ACTIVITY</p>
+                  <h3 id="eventLogTitle">Event log</h3>
+                </div>
+                <span class="live-small"><span></span> CHRONOLOGICAL</span>
+              </div>
+              <ol id="eventLog" class="event-log" aria-live="polite">
+                <li class="empty-log">Waiting for the first machine event…</li>
+              </ol>
+            </section>
+
+            <section class="actions-section" aria-labelledby="actionsTitle">
+              <div class="section-title-row">
+                <div>
+                  <p class="eyebrow">OUTPUT ADAPTER</p>
+                  <h3 id="actionsTitle">Simulated actions</h3>
+                </div>
+              </div>
+              <p class="simulation-note">
+                These effects are local simulations. No real SMS or account system is connected.
+              </p>
+              <div id="outputActions" class="output-actions">
+                <p class="empty-actions">No output actions yet.</p>
+              </div>
+            </section>
+          </div>
+
+          <p id="monitorError" class="monitor-error" role="status" aria-live="polite" hidden></p>
+        </section>
+        </div>
+
+        <section
+          id="manualMode"
+          class="mode-view"
+          role="tabpanel"
+          aria-labelledby="manualModeButton"
+          hidden
+        >
+          <div class="manual-mode-heading">
+            <div>
+              <p class="eyebrow">PYTHON-OWNED SIMULATION</p>
+              <h2 id="manualModeTitle">Manual Input Mode</h2>
+              <p>
+                Advance inputs manually, or start automatic TICKs. Pause to stop
+                progression temporarily; resume to continue from the preserved interval.
+              </p>
+            </div>
+            <button id="manualResetBtn" class="button button-reset manual-reset-button" type="button">
+              Reset Simulation
+            </button>
+          </div>
+
+          <p id="manualNotice" class="manual-notice" role="status" aria-live="polite">
+            Loading Manual Input session…
+          </p>
+
+          <div class="manual-controls-grid">
+            <section class="manual-card panel" aria-labelledby="manualConfigurationTitle">
+              <div>
+                <p class="eyebrow">SIMULATION SETUP</p>
+                <h3 id="manualConfigurationTitle">Simulation Configuration</h3>
+              </div>
+              <form id="manualConfigurationForm" class="manual-configuration-form" novalidate>
+                <label for="manualTickDuration">TICK duration in seconds</label>
+                <div class="manual-configuration-controls">
+                  <input
+                    id="manualTickDuration"
+                    name="tick_duration_seconds"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputmode="numeric"
+                    value="60"
+                  >
+                  <button
+                    id="manualConfigureBtn"
+                    class="button button-primary"
+                    type="submit"
+                  >
+                    Apply Configuration
+                  </button>
+                </div>
+                <p id="manualDurationStatus" class="manual-field-note">
+                  The default duration is 60 seconds. It freezes after the first processed input.
+                </p>
+              </form>
+            </section>
+
+            <section class="manual-card panel" aria-labelledby="manualInputsTitle">
+              <div>
+                <p class="eyebrow">FORMAL INPUT ALPHABET</p>
+                <h3 id="manualInputsTitle">Machine Inputs</h3>
+              </div>
+              <div id="manualInputButtons" class="manual-input-buttons">
+                <button class="button manual-input-button" data-manual-input="REQ_OTP" type="button">
+                  REQ_OTP
+                </button>
+                <button class="button manual-input-button" data-manual-input="OTP_OK" type="button">
+                  OTP_OK
+                </button>
+                <button class="button manual-input-button" data-manual-input="OTP_BAD" type="button">
+                  OTP_BAD
+                </button>
+                <button class="button manual-input-button" data-manual-input="RESEND" type="button">
+                  RESEND
+                </button>
+                <button class="button manual-input-button" data-manual-input="TICK" type="button">
+                  TICK
+                </button>
+              </div>
+              <div class="manual-timer-controls" aria-labelledby="manualTimerControlsTitle">
+                <h4 id="manualTimerControlsTitle">Automatic timer controls</h4>
+                <div class="manual-timer-control-buttons">
+                  <button
+                    id="manualStartTimerBtn"
+                    class="button manual-timer-button"
+                    data-timer-action="start"
+                    type="button"
+                    hidden
+                  >
+                    Start Timer
+                  </button>
+                  <button
+                    id="manualPauseTimerBtn"
+                    class="button manual-timer-button"
+                    data-timer-action="pause"
+                    type="button"
+                    hidden
+                  >
+                    Pause
+                  </button>
+                  <button
+                    id="manualResumeTimerBtn"
+                    class="button manual-timer-button"
+                    data-timer-action="resume"
+                    type="button"
+                    hidden
+                  >
+                    Resume
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <section class="manual-card panel" aria-labelledby="manualCurrentTitle">
+            <div class="manual-section-heading">
+              <div>
+                <p class="eyebrow">BACKEND SESSION SNAPSHOT</p>
+                <h3 id="manualCurrentTitle">Current Simulation</h3>
+              </div>
+            </div>
+            <dl class="manual-metrics">
+              <div>
+                <dt>Current state</dt>
+                <dd id="manualCurrentState">—</dd>
+              </div>
+              <div>
+                <dt>Selected TICK duration</dt>
+                <dd id="manualSelectedDuration">—</dd>
+              </div>
+              <div>
+                <dt>Frozen TICK duration</dt>
+                <dd id="manualFrozenDuration">—</dd>
+              </div>
+              <div>
+                <dt>Elapsed time</dt>
+                <dd id="manualElapsedTime">—</dd>
+              </div>
+              <div>
+                <dt>Remaining time</dt>
+                <dd id="manualRemainingTime">—</dd>
+              </div>
+              <div>
+                <dt>Total validity</dt>
+                <dd id="manualTotalValidity">—</dd>
+              </div>
+              <div>
+                <dt>Timer status</dt>
+                <dd id="manualTimerStatus">—</dd>
+              </div>
+              <div>
+                <dt>Time until next TICK</dt>
+                <dd id="manualTimeUntilNextTick">—</dd>
+              </div>
+              <div>
+                <dt>Active TICK count</dt>
+                <dd id="manualActiveTickCount">—</dd>
+              </div>
+              <div>
+                <dt>Processed inputs</dt>
+                <dd id="manualStepCount">—</dd>
+              </div>
+            </dl>
+          </section>
+
+          <section class="manual-card panel" aria-labelledby="manualTransitionTitle">
+            <div class="manual-section-heading">
+              <div>
+                <p class="eyebrow">PYTHON TRANSITION RESULT</p>
+                <h3 id="manualTransitionTitle">Latest Transition</h3>
+              </div>
+            </div>
+            <p id="manualTransitionEmpty" class="manual-empty-transition">
+              No inputs have been processed in this simulation yet.
+            </p>
+            <div id="manualLatestTransition" class="manual-transition-result" hidden>
+              <div class="manual-transition-flow">
+                <div><span>Previous state</span><strong id="manualPreviousState">—</strong></div>
+                <div><span>Input</span><strong id="manualLastInput">—</strong></div>
+                <div><span>Output</span><strong id="manualLastOutput">—</strong></div>
+                <div><span>Next state</span><strong id="manualNextState">—</strong></div>
+                <div><span>Step</span><strong id="manualTransitionStep">—</strong></div>
+              </div>
+              <p id="manualOutputMeaning" class="manual-output-meaning"></p>
+            </div>
+          </section>
+
+          <div id="manualDiagramMount" class="manual-diagram-mount"></div>
+        </section>
+      </section>
+
+      <section id="transitionTableView" class="application-view" hidden>
+        <section class="transition-table-page panel" aria-labelledby="explorerTitle">
+          <div class="section-title-row">
+            <div>
+              <p class="eyebrow">FORMAL MACHINE</p>
+              <h2 id="explorerTitle">Transition Table</h2>
+              <p class="section-subtitle">
+                Search and filter the complete formal state, input, output, and destination mappings.
+              </p>
+            </div>
+            <span id="mappingCount" class="mapping-count">0 mappings</span>
+          </div>
+          <section class="explorer-section" aria-label="Transition mappings">
+            <div class="explorer-filters">
+              <label>
+                <span class="sr-only">Filter by state</span>
+                <select id="stateFilter">
+                  <option value="">All states</option>
+                </select>
+              </label>
+              <label class="search-field">
+                <span aria-hidden="true">⌕</span>
+                <span class="sr-only">Search transitions</span>
+                <input id="mappingSearch" type="search" placeholder="Search input or output">
+              </label>
+            </div>
+            <div class="table-scroll">
+              <table class="mapping-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Source</th>
+                    <th scope="col">Input</th>
+                    <th scope="col">Output</th>
+                    <th scope="col">Destination</th>
+                  </tr>
+                </thead>
+                <tbody id="mappingRows"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      </section>
+
+      <footer class="page-footer">
+        <span>Experimental demonstrator · Mealy machine remains authoritative</span>
+        <span>Local only · Not production-secure · No NIST compliance claim</span>
+      </footer>
+    </main>
+  </body>
+</html>
